@@ -1,0 +1,27 @@
+{
+  "datasetPath": "server/data/crop_recommendation.csv",
+  "totalRows": 2200,
+  "droppedInvalidRows": 0,
+  "cropClasses": 22,
+  "trainRows": 1760,
+  "testRows": 440,
+  "models": {
+    "baselineGaussianNB": {
+      "accuracy": 99.77,
+      "macroF1": 99.77,
+      "correct": 439,
+      "total": 440,
+      "trainTimeMs": 5.2
+    },
+    "primaryRandomForest": {
+      "accuracy": 99.77,
+      "macroF1": 99.77,
+      "correct": 439,
+      "total": 440,
+      "nTrees": 35,
+      "trainTimeMs": 638.8,
+      "avgInferenceMs": 0.031
+    }
+  },
+  "trainedAt": "2026-12-01T16:51:27.093Z"
+}
