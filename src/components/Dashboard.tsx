@@ -5,10 +5,8 @@ import {
   Award,
   BarChart3,
   CheckCircle2,
-  Cpu,
   Droplets,
   FlaskConical,
-  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import type { DashboardSummary, RecommendedCropName } from '../types/crop';
@@ -16,10 +14,8 @@ import type { DashboardSummary, RecommendedCropName } from '../types/crop';
 interface DashboardProps {
   summary: DashboardSummary;
   isLoading: boolean;
-  isRetraining?: boolean;
   onGoToAnalysis: () => void;
   onDeleteRecord: (id: number) => void;
-  onRetrainModel?: () => void;
 }
 
 function describeSoilPh(avgPh: number | null): string {
@@ -45,10 +41,8 @@ function getCropBadgeClass(crop: RecommendedCropName): string {
 export function Dashboard({
   summary,
   isLoading,
-  isRetraining = false,
   onGoToAnalysis,
   onDeleteRecord,
-  onRetrainModel,
 }: DashboardProps) {
   const tableCaptionId = useId();
 
@@ -159,71 +153,6 @@ export function Dashboard({
           </p>
         </article>
       </section>
-
-      {/* Live ML Model Benchmark Banner */}
-      {summary.modelMetrics && (
-        <section
-          aria-label="Trained machine learning model metrics"
-          className="rounded-2xl bg-gradient-to-r from-emerald-900 to-teal-800 text-white p-5 shadow-xs flex flex-wrap items-center justify-between gap-4"
-        >
-          <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
-              <Cpu className="h-5 w-5 text-emerald-200" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-200">
-                Active ML Model • {summary.modelMetrics.cropClasses} Crops
-              </p>
-              <h2 className="text-base font-bold">
-                Random Forest Classifier ({summary.modelMetrics.models.primaryRandomForest.nTrees} Trees)
-              </h2>
-              <p className="text-xs text-emerald-100/85 mt-0.5">
-                {summary.modelMetrics.totalRows.toLocaleString()} CSV rows ({summary.modelMetrics.trainRows ?? 1760} train / {summary.modelMetrics.testRows ?? 440} test) •{' '}
-                {summary.modelMetrics.models.primaryRandomForest.avgInferenceMs} ms/pred
-                {summary.modelMetrics.trainedAt && (
-                  <> • Evaluated {new Date(summary.modelMetrics.trainedAt).toLocaleTimeString()}</>
-                )}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2 text-center">
-              <span className="block text-[10px] uppercase tracking-wider text-emerald-200">
-                Test Split Correct
-              </span>
-              <span className="text-lg font-extrabold tabular-nums">
-                {summary.modelMetrics.models.primaryRandomForest.correct !== undefined &&
-                summary.modelMetrics.models.primaryRandomForest.total !== undefined
-                  ? `${summary.modelMetrics.models.primaryRandomForest.correct}/${summary.modelMetrics.models.primaryRandomForest.total}`
-                  : `${summary.modelMetrics.models.primaryRandomForest.accuracy}%`}
-              </span>
-            </div>
-            <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2 text-center">
-              <span className="block text-[10px] uppercase tracking-wider text-emerald-200">
-                RF Accuracy
-              </span>
-              <span className="text-lg font-extrabold tabular-nums">
-                {summary.modelMetrics.models.primaryRandomForest.accuracy}%
-              </span>
-            </div>
-            {onRetrainModel && (
-              <button
-                type="button"
-                disabled={isRetraining}
-                onClick={onRetrainModel}
-                className="min-h-[44px] rounded-xl bg-white text-emerald-900 hover:bg-emerald-50 disabled:opacity-60 text-xs font-bold px-3.5 py-2 inline-flex items-center gap-1.5 transition cursor-pointer"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${isRetraining ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>{isRetraining ? 'Evaluating...' : 'Re-evaluate Live'}</span>
-              </button>
-            )}
-          </div>
-        </section>
-      )}
 
       {/* Recent Soil Tests Table */}
       <section className="rounded-2xl bg-white border border-emerald-100 shadow-xs overflow-hidden">
