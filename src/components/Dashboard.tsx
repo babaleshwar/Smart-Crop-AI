@@ -8,6 +8,7 @@ import {
   Cpu,
   Droplets,
   FlaskConical,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import type { DashboardSummary, RecommendedCropName } from '../types/crop';
@@ -15,8 +16,17 @@ import type { DashboardSummary, RecommendedCropName } from '../types/crop';
 interface DashboardProps {
   summary: DashboardSummary;
   isLoading: boolean;
+  isRetraining?: boolean;
   onGoToAnalysis: () => void;
   onDeleteRecord: (id: number) => void;
+  onRetrainModel?: () => void;
+}
+
+function describeSoilPh(avgPh: number | null): string {
+  if (avgPh === null) return 'Awaiting soil test data';
+  if (avgPh < 5.5) return 'Acidic trend (< 5.5 pH)';
+  if (avgPh <= 7.5) return 'Balanced neutral range';
+  return 'Alkaline trend (> 7.5 pH)';
 }
 
 function getCropBadgeClass(crop: RecommendedCropName): string {
@@ -35,8 +45,10 @@ function getCropBadgeClass(crop: RecommendedCropName): string {
 export function Dashboard({
   summary,
   isLoading,
+  isRetraining = false,
   onGoToAnalysis,
   onDeleteRecord,
+  onRetrainModel,
 }: DashboardProps) {
   const tableCaptionId = useId();
 
@@ -100,7 +112,7 @@ export function Dashboard({
             {summary.averagePh !== null ? summary.averagePh.toFixed(1) : '—'}
           </p>
           <p className="text-xs text-emerald-700 font-medium mt-1.5">
-            Optimal range: 5.5 – 7.5 pH
+            {describeSoilPh(summary.averagePh)}
           </p>
         </article>
 
@@ -142,8 +154,8 @@ export function Dashboard({
           </div>
           <p className="text-xs text-slate-500 mt-2.5">
             {summary.backendConnected
-              ? 'Express API + SQLite database active'
-              : 'Client-side rule engine active'}
+              ? 'Express API + SQLite connected'
+              : 'Connecting to backend...'}
           </p>
         </article>
       </section>
@@ -166,8 +178,11 @@ export function Dashboard({
                 Random Forest Classifier ({summary.modelMetrics.models.primaryRandomForest.nTrees} Trees)
               </h2>
               <p className="text-xs text-emerald-100/85 mt-0.5">
-                Trained on {summary.modelMetrics.totalRows.toLocaleString()} agronomic samples •{' '}
-                {summary.modelMetrics.models.primaryRandomForest.avgInferenceMs} ms avg inference
+                {summary.modelMetrics.totalRows.toLocaleString()} CSV rows ({summary.modelMetrics.trainRows ?? 1760} train / {summary.modelMetrics.testRows ?? 440} test) •{' '}
+                {summary.modelMetrics.models.primaryRandomForest.avgInferenceMs} ms/pred
+                {summary.modelMetrics.trainedAt && (
+                  <> • Evaluated {new Date(summary.modelMetrics.trainedAt).toLocaleTimeString()}</>
+                )}
               </p>
             </div>
           </div>
@@ -175,28 +190,37 @@ export function Dashboard({
           <div className="flex flex-wrap items-center gap-3">
             <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2 text-center">
               <span className="block text-[10px] uppercase tracking-wider text-emerald-200">
-                RF Test Accuracy
+                Test Split Correct
+              </span>
+              <span className="text-lg font-extrabold tabular-nums">
+                {summary.modelMetrics.models.primaryRandomForest.correct !== undefined &&
+                summary.modelMetrics.models.primaryRandomForest.total !== undefined
+                  ? `${summary.modelMetrics.models.primaryRandomForest.correct}/${summary.modelMetrics.models.primaryRandomForest.total}`
+                  : `${summary.modelMetrics.models.primaryRandomForest.accuracy}%`}
+              </span>
+            </div>
+            <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2 text-center">
+              <span className="block text-[10px] uppercase tracking-wider text-emerald-200">
+                RF Accuracy
               </span>
               <span className="text-lg font-extrabold tabular-nums">
                 {summary.modelMetrics.models.primaryRandomForest.accuracy}%
               </span>
             </div>
-            <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2 text-center">
-              <span className="block text-[10px] uppercase tracking-wider text-emerald-200">
-                RF Macro F1
-              </span>
-              <span className="text-lg font-extrabold tabular-nums">
-                {summary.modelMetrics.models.primaryRandomForest.macroF1}%
-              </span>
-            </div>
-            <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2 text-center">
-              <span className="block text-[10px] uppercase tracking-wider text-emerald-200">
-                GaussianNB Baseline
-              </span>
-              <span className="text-lg font-extrabold tabular-nums">
-                {summary.modelMetrics.models.baselineGaussianNB.accuracy}%
-              </span>
-            </div>
+            {onRetrainModel && (
+              <button
+                type="button"
+                disabled={isRetraining}
+                onClick={onRetrainModel}
+                className="min-h-[44px] rounded-xl bg-white text-emerald-900 hover:bg-emerald-50 disabled:opacity-60 text-xs font-bold px-3.5 py-2 inline-flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isRetraining ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isRetraining ? 'Evaluating...' : 'Re-evaluate Live'}</span>
+              </button>
+            )}
           </div>
         </section>
       )}

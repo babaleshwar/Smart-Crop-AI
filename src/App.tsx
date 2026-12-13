@@ -11,6 +11,7 @@ import {
   fetchDashboardSummary,
   getSavedSession,
   logoutUser,
+  retrainMlModel,
   submitSoilAnalysis,
 } from './services/api';
 import type {
@@ -41,6 +42,7 @@ export function App() {
   const [isLoadingDashboard, setIsLoadingDashboard] = useState(false);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
   const [isSubmittingSoil, setIsSubmittingSoil] = useState(false);
+  const [isRetraining, setIsRetraining] = useState(false);
   const [apiError, setApiError] = useState('');
   const [latestResult, setLatestResult] = useState<RecommendationResult | null>(null);
 
@@ -142,6 +144,20 @@ export function App() {
     }
   };
 
+  const handleRetrainModel = async () => {
+    if (!session) return;
+    setIsRetraining(true);
+    setApiError('');
+    try {
+      const metrics = await retrainMlModel(session);
+      setSummary((prev) => ({ ...prev, modelMetrics: metrics }));
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'ML re-evaluation failed.');
+    } finally {
+      setIsRetraining(false);
+    }
+  };
+
   if (!session) {
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
@@ -176,8 +192,10 @@ export function App() {
             <Dashboard
               summary={summary}
               isLoading={isLoadingDashboard}
+              isRetraining={isRetraining}
               onGoToAnalysis={() => setActivePage('analysis')}
               onDeleteRecord={(id) => void handleDeleteRecord(id)}
+              onRetrainModel={() => void handleRetrainModel()}
             />
           )}
 

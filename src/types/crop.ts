@@ -70,9 +70,19 @@ export interface ModelMetricsSummary {
   datasetPath: string;
   totalRows: number;
   cropClasses: number;
+  trainRows?: number;
+  testRows?: number;
+  trainedAt?: string;
   models: {
     baselineGaussianNB: { accuracy: number; macroF1: number };
-    primaryRandomForest: { accuracy: number; macroF1: number; nTrees: number; avgInferenceMs: number };
+    primaryRandomForest: {
+      accuracy: number;
+      macroF1: number;
+      correct?: number;
+      total?: number;
+      nTrees: number;
+      avgInferenceMs: number;
+    };
   };
 }
 

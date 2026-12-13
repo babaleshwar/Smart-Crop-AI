@@ -279,3 +279,17 @@ export async function deleteAnalysisRecord(
   });
   return res.ok;
 }
+
+export async function retrainMlModel(
+  session: AuthSession
+): Promise<ModelMetricsSummary> {
+  const res = await fetch('/api/ml/retrain', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${session.token}` },
+  });
+  if (!res.ok) {
+    throw new Error('Failed to re-evaluate ML model.');
+  }
+  const data = (await res.json()) as { metrics: ModelMetricsSummary };
+  return data.metrics;
+}

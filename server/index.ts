@@ -14,6 +14,7 @@ import {
 } from '../src/config/cropRules.ts';
 import {
   buildDatasetCatalogAndPresets,
+  evaluateAndTrainFromCsv,
   filterDatasetCrops,
   lookupExternalCrop,
 } from './catalog.ts';
@@ -543,6 +544,14 @@ app.get('/api/crops/search', requireAuth, async (req: Request, res: Response) =>
     matches: [],
     externalLookup,
   });
+});
+
+// Live ML model re-evaluation on crop_recommendation.csv
+app.post('/api/ml/retrain', requireAuth, (_req: Request, res: Response) => {
+  const { model, metrics } = evaluateAndTrainFromCsv();
+  rfModel = model;
+  modelMetrics = metrics;
+  res.json({ ok: true, metrics });
 });
 
 app.get('/privacy', (_req: Request, res: Response) => {

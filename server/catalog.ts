@@ -1,5 +1,15 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import {
+  fitScaler,
+  predictGaussianNB,
+  predictRandomForest,
+  trainGaussianNB,
+  trainRandomForest,
+  transformWithScaler,
+  type FeatureVector,
+  type SerializedRandomForest,
+} from '../ml/random-forest.ts';
 import { getCropProfile } from '../src/config/cropRules.ts';
 import type {
   CropCatalogItem,
@@ -7,6 +17,7 @@ import type {
   CropPreset,
   CropSeason,
   ExternalCropLookupResult,
+  ModelMetricsSummary,
 } from '../src/types/crop.ts';
 
 interface CropTaxonomyMeta {
@@ -441,4 +452,126 @@ export async function lookupExternalCrop(
   } catch {
     return null;
   }
+}
+
+/**
+ * Runs a live stratified 80/20 train/test evaluation on `crop_recommendation.csv`
+ * and returns fresh Random Forest + GaussianNB metrics + updated forest model.
+ */
+export function evaluateAndTrainFromCsv(): {
+  model: SerializedRandomForest;
+  metrics: ModelMetricsSummary;
+} {
+  const csvPath = resolve(process.cwd(), 'server', 'data', 'crop_recommendation.csv');
+  const lines = readFileSync(csvPath, 'utf8').trim().split(/\r?\n/);
+  const rows: Array<{ features: FeatureVector; label: string }> = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    const parts = lines[i].split(',').map((s) => s.trim());
+    if (parts.length !== 8 || !parts[7]) continue;
+    const nums = parts.slice(0, 7).map(Number);
+    if (nums.some((n) => !Number.isFinite(n))) continue;
+    rows.push({ features: nums as FeatureVector, label: parts[7].toLowerCase() });
+  }
+
+  const classes = Array.from(new Set(rows.map((r) => r.label))).sort();
+  const classToIdx = new Map(classes.map((c, idx) => [c, idx]));
+
+  const byLabel = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const arr = byLabel.get(row.label) ?? [];
+    arr.push(row);
+    byLabel.set(row.label, arr);
+  }
+
+  const train: typeof rows = [];
+  const test: typeof rows = [];
+  for (const group of byLabel.values()) {
+    const copy = [...group].sort(() => Math.random() - 0.5);
+    const testCount = Math.max(1, Math.round(copy.length * 0.2));
+    test.push(...copy.slice(0, testCount));
+    train.push(...copy.slice(testCount));
+  }
+
+  const XTrain = train.map((r) => r.features);
+  const yTrain = train.map((r) => classToIdx.get(r.label)!);
+  const XTest = test.map((r) => r.features);
+  const yTest = test.map((r) => r.label);
+
+  const scaler = fitScaler(XTrain);
+  const nb = trainGaussianNB(transformWithScaler(XTrain, scaler), yTrain, classes);
+  const nbPreds = transformWithScaler(XTest, scaler).map((x) => predictGaussianNB(nb, x).label);
+
+  const featureNames = ['N', 'P', 'K', 'temperature', 'humidity', 'ph', 'rainfall'];
+  const rfEval = trainRandomForest(XTrain, yTrain, classes, featureNames, {
+    nTrees: 35,
+    maxDepth: 14,
+    minSamplesSplit: 4,
+    seed: Date.now() % 100000,
+  });
+
+  const t0 = performance.now();
+  const rfPreds = XTest.map((x) => predictRandomForest(rfEval, x).label);
+  const avgInferenceMs = Number(((performance.now() - t0) / XTest.length).toFixed(3));
+
+  const calc = (preds: string[]) => {
+    let correct = 0;
+    for (let i = 0; i < yTest.length; i++) if (preds[i] === yTest[i]) correct++;
+    let f1Sum = 0;
+    for (const cls of classes) {
+      let tp = 0;
+      let fp = 0;
+      let fn = 0;
+      for (let i = 0; i < yTest.length; i++) {
+        if (preds[i] === cls && yTest[i] === cls) tp++;
+        else if (preds[i] === cls && yTest[i] !== cls) fp++;
+        else if (preds[i] !== cls && yTest[i] === cls) fn++;
+      }
+      const p = tp + fp === 0 ? 0 : tp / (tp + fp);
+      const r = tp + fn === 0 ? 0 : tp / (tp + fn);
+      f1Sum += p + r === 0 ? 0 : (2 * p * r) / (p + r);
+    }
+    return {
+      accuracy: Number(((correct / yTest.length) * 100).toFixed(2)),
+      macroF1: Number(((f1Sum / classes.length) * 100).toFixed(2)),
+      correct,
+      total: yTest.length,
+    };
+  };
+
+  const nbMetrics = calc(nbPreds);
+  const rfMetrics = calc(rfPreds);
+
+  const finalModel = trainRandomForest(
+    rows.map((r) => r.features),
+    rows.map((r) => classToIdx.get(r.label)!),
+    classes,
+    featureNames,
+    { nTrees: 35, maxDepth: 14, minSamplesSplit: 4, seed: Date.now() % 100000 }
+  );
+
+  const metrics: ModelMetricsSummary = {
+    datasetPath: 'server/data/crop_recommendation.csv',
+    totalRows: rows.length,
+    cropClasses: classes.length,
+    trainRows: train.length,
+    testRows: test.length,
+    trainedAt: new Date().toISOString(),
+    models: {
+      baselineGaussianNB: { accuracy: nbMetrics.accuracy, macroF1: nbMetrics.macroF1 },
+      primaryRandomForest: {
+        accuracy: rfMetrics.accuracy,
+        macroF1: rfMetrics.macroF1,
+        correct: rfMetrics.correct,
+        total: rfMetrics.total,
+        nTrees: finalModel.nTrees,
+        avgInferenceMs,
+      },
+    },
+  };
+
+  writeFileSync(resolve(process.cwd(), 'server', 'data', 'crop-rf-model.json'), JSON.stringify(finalModel));
+  writeFileSync(resolve(process.cwd(), 'server', 'data', 'model-metrics.json'), JSON.stringify(metrics, null, 2));
+
+  return { model: finalModel, metrics };
 }
