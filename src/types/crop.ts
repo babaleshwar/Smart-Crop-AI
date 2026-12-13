@@ -131,6 +131,15 @@ export interface CropCatalogItem {
   guidance: FarmingGuidance;
 }
 
+export interface ExternalCropLookupResult {
+  title: string;
+  description: string;
+  extract: string;
+  thumbnailUrl?: string;
+  sourceUrl: string;
+  inMlDataset: boolean;
+}
+
 export type ActivePage = 'dashboard' | 'analysis' | 'catalog';
 
 export interface AuthSession {

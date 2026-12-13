@@ -6,6 +6,7 @@ import type {
   CropCategory,
   CropPreset,
   CropSeason,
+  ExternalCropLookupResult,
 } from '../src/types/crop.ts';
 
 interface CropTaxonomyMeta {
@@ -313,4 +314,131 @@ export function buildDatasetCatalogAndPresets(): {
   presets.sort((a, b) => a.name.localeCompare(b.name));
 
   return { crops, presets };
+}
+
+const CROP_ALIASES: Record<string, string[]> = {
+  rice: ['paddy', 'dhan', 'chawal', 'oryza'],
+  maize: ['corn', 'makka', 'bhutta', 'zea'],
+  chickpea: ['chana', 'gram', 'bengal gram', 'garbanzo'],
+  kidneybeans: ['rajma', 'kidney bean', 'beans'],
+  pigeonpeas: ['arhar', 'tur', 'toor', 'red gram'],
+  mothbeans: ['moth', 'matki'],
+  mungbean: ['moong', 'mung', 'green gram'],
+  blackgram: ['urad', 'black gram', 'masha'],
+  lentil: ['masoor', 'dal'],
+  pomegranate: ['anar', 'punica'],
+  banana: ['kela', 'plantain', 'musa'],
+  mango: ['aam', 'mangifera'],
+  grapes: ['angoor', 'grape', 'vitis'],
+  watermelon: ['tarbooj', 'tarbuz', 'citrullus'],
+  muskmelon: ['kharbooja', 'kharbuja', 'melon', 'cantaloupe'],
+  apple: ['seb', 'malus'],
+  orange: ['santra', 'narangi', 'citrus'],
+  papaya: ['papita', 'pawpaw'],
+  coconut: ['nariyal', 'cocos'],
+  cotton: ['kapas', 'rui', 'gossypium'],
+  jute: ['pat', 'golden fiber', 'corchorus'],
+  coffee: ['coffea', 'arabica', 'robusta'],
+};
+
+export function filterDatasetCrops(
+  crops: CropCatalogItem[],
+  query: string
+): CropCatalogItem[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return crops;
+
+  return crops.filter((crop) => {
+    const aliases = CROP_ALIASES[crop.id] ?? [];
+    return (
+      crop.id.includes(q) ||
+      crop.name.toLowerCase().includes(q) ||
+      crop.scientificName.toLowerCase().includes(q) ||
+      crop.category.toLowerCase().includes(q) ||
+      crop.season.toLowerCase().includes(q) ||
+      crop.description.toLowerCase().includes(q) ||
+      aliases.some((alias) => alias.includes(q) || q.includes(alias))
+    );
+  });
+}
+
+/**
+ * Live botanical lookup via Wikipedia REST API when a user searches for any crop
+ * outside the 22-crop ML dataset (e.g., Wheat, Tomato, Potato, Sugarcane, Soybean).
+ */
+export async function lookupExternalCrop(
+  rawQuery: string
+): Promise<ExternalCropLookupResult | null> {
+  const clean = rawQuery.trim();
+  if (clean.length < 2) return null;
+
+  const headers = {
+    'User-Agent': 'SmartCropAI/2.0 (https://smart-crop-ai-9gm2.onrender.com)',
+  };
+
+  const fetchSummary = async (title: string) => {
+    const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(
+      title.replace(/\s+/g, '_')
+    )}`;
+    const sumRes = await fetch(summaryUrl, {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!sumRes.ok) return null;
+    const sumJson = (await sumRes.json()) as {
+      type?: string;
+      title?: string;
+      description?: string;
+      extract?: string;
+      thumbnail?: { source?: string };
+      content_urls?: { desktop?: { page?: string } };
+    };
+    if (!sumJson.title || !sumJson.extract || sumJson.type === 'disambiguation') {
+      return null;
+    }
+    return sumJson;
+  };
+
+  try {
+    // 1. Try direct title match first (e.g. "wheat" -> "Wheat", "tomato" -> "Tomato")
+    const titled = clean.charAt(0).toUpperCase() + clean.slice(1);
+    let sumJson = await fetchSummary(titled);
+
+    // 2. Fall back to Wikipedia search for partial/misspelled queries
+    if (!sumJson) {
+      const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+        clean
+      )}&srlimit=5&format=json`;
+      const searchRes = await fetch(searchUrl, {
+        headers,
+        signal: AbortSignal.timeout(8000),
+      });
+      if (searchRes.ok) {
+        const searchJson = (await searchRes.json()) as {
+          query?: { search?: Array<{ title: string }> };
+        };
+        const hits = searchJson.query?.search ?? [];
+        const bestHit =
+          hits.find((h) => h.title.toLowerCase() !== 'crop') ?? hits[0];
+        if (bestHit?.title) {
+          sumJson = await fetchSummary(bestHit.title);
+        }
+      }
+    }
+
+    if (!sumJson || !sumJson.title || !sumJson.extract) return null;
+
+    return {
+      title: sumJson.title,
+      description: sumJson.description ?? 'Botanical & Agricultural Reference',
+      extract: sumJson.extract,
+      thumbnailUrl: sumJson.thumbnail?.source,
+      sourceUrl:
+        sumJson.content_urls?.desktop?.page ??
+        `https://en.wikipedia.org/wiki/${encodeURIComponent(sumJson.title)}`,
+      inMlDataset: false,
+    };
+  } catch {
+    return null;
+  }
 }

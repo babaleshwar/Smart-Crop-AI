@@ -3,13 +3,22 @@ import {
   BookOpen,
   Calendar,
   Droplets,
+  ExternalLink,
+  Globe,
   Scale,
   Search,
   Thermometer,
   X,
 } from 'lucide-react';
 import { RECOMMENDATION_DISCLAIMER } from '../config/cropRules';
-import type { CropCatalogItem, CropCategory, CropSeason } from '../types/crop';
+import { searchCropsOnline } from '../services/api';
+import type {
+  AuthSession,
+  CropCatalogItem,
+  CropCategory,
+  CropSeason,
+  ExternalCropLookupResult,
+} from '../types/crop';
 
 const CATEGORIES: Array<'All' | CropCategory> = [
   'All',
@@ -29,19 +38,53 @@ const SEASONS: Array<'All' | CropSeason> = [
   'Year-round',
 ];
 
+const CLIENT_ALIASES: Record<string, string[]> = {
+  rice: ['paddy', 'dhan', 'chawal', 'oryza'],
+  maize: ['corn', 'makka', 'bhutta', 'zea'],
+  chickpea: ['chana', 'gram', 'bengal gram', 'garbanzo'],
+  kidneybeans: ['rajma', 'kidney bean', 'beans'],
+  pigeonpeas: ['arhar', 'tur', 'toor', 'red gram'],
+  mothbeans: ['moth', 'matki'],
+  mungbean: ['moong', 'mung', 'green gram'],
+  blackgram: ['urad', 'black gram', 'masha'],
+  lentil: ['masoor', 'dal'],
+  pomegranate: ['anar', 'punica'],
+  banana: ['kela', 'plantain', 'musa'],
+  mango: ['aam', 'mangifera'],
+  grapes: ['angoor', 'grape', 'vitis'],
+  watermelon: ['tarbooj', 'tarbuz', 'citrullus'],
+  muskmelon: ['kharbooja', 'kharbuja', 'melon', 'cantaloupe'],
+  apple: ['seb', 'malus'],
+  orange: ['santra', 'narangi', 'citrus'],
+  papaya: ['papita', 'pawpaw'],
+  coconut: ['nariyal', 'cocos'],
+  cotton: ['kapas', 'rui', 'gossypium'],
+  jute: ['pat', 'golden fiber', 'corchorus'],
+  coffee: ['coffea', 'arabica', 'robusta'],
+};
+
 interface CropCatalogProps {
   crops: CropCatalogItem[];
+  session: AuthSession;
   isLoading?: boolean;
 }
 
-export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
+export function CropCatalog({
+  crops,
+  session,
+  isLoading = false,
+}: CropCatalogProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'All' | CropCategory>('All');
   const [season, setSeason] = useState<'All' | CropSeason>('All');
-  const [compareIds, setCompareIds] = useState<string[]>(['rice', 'cotton']);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
   const [activeCrop, setActiveCrop] = useState<CropCatalogItem | null>(null);
+  const [externalResult, setExternalResult] =
+    useState<ExternalCropLookupResult | null>(null);
+  const [isSearchingExternal, setIsSearchingExternal] = useState(false);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const compareSectionRef = useRef<HTMLElement | null>(null);
   const dialogTitleId = useId();
   const searchId = useId();
   const compareCaptionId = useId();
@@ -52,13 +95,54 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
       if (category !== 'All' && crop.category !== category) return false;
       if (season !== 'All' && crop.season !== season) return false;
       if (!q) return true;
+      const aliases = CLIENT_ALIASES[crop.id] ?? [];
       return (
+        crop.id.includes(q) ||
         crop.name.toLowerCase().includes(q) ||
         crop.scientificName.toLowerCase().includes(q) ||
-        crop.description.toLowerCase().includes(q)
+        crop.category.toLowerCase().includes(q) ||
+        crop.season.toLowerCase().includes(q) ||
+        crop.description.toLowerCase().includes(q) ||
+        aliases.some((alias) => alias.includes(q) || q.includes(alias))
       );
     });
   }, [crops, query, category, season]);
+
+  // Trigger live backend search (including external Wikipedia botanical lookup)
+  // whenever user searches for a crop not found in the 22-crop ML dataset
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 2 || filteredCrops.length > 0) {
+      setExternalResult(null);
+      setIsSearchingExternal(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsSearchingExternal(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await searchCropsOnline(q, session);
+        if (!cancelled) {
+          setExternalResult(res.externalLookup);
+        }
+      } catch {
+        if (!cancelled) {
+          setExternalResult(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSearchingExternal(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, filteredCrops.length, session]);
 
   const comparedCrops = useMemo(
     () =>
@@ -95,7 +179,6 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
     }
   }, [activeCrop]);
 
-  // Progressive enhancement fallback for browsers lacking <dialog closedby="any">
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
@@ -128,15 +211,28 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
     };
   }, []);
 
+  const handleSearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (q.length >= 2 && filteredCrops.length === 0) {
+      setIsSearchingExternal(true);
+      try {
+        const res = await searchCropsOnline(q, session);
+        setExternalResult(res.externalLookup);
+      } finally {
+        setIsSearchingExternal(false);
+      }
+    }
+  };
+
   return (
     <div className="space-y-6 animate-fade-slide-up">
       <div>
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-          Crop Knowledge Base &amp; Comparison
+          Crop Knowledge Base &amp; Search
         </h1>
         <p className="text-sm text-slate-600 mt-1">
-          Live dataset averages &amp; tolerance ranges computed across {crops.length} crops in{' '}
-          <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">crop_recommendation.csv</code>, or compare up to 3 crops side-by-side.
+          Search any crop (across {crops.length} dataset crops or live botanical lookup) and compare up to 3 dataset crops side-by-side.
         </p>
       </div>
 
@@ -146,43 +242,71 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
           <div className="flex items-center gap-2">
             <BookOpen className="h-5 w-5 text-emerald-700" aria-hidden="true" />
             <h2 className="text-base font-bold text-slate-900">
-              Benchmark Catalog Filter
+              Live Crop Search &amp; Filter
             </h2>
           </div>
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-medium text-slate-600">
-              {compareIds.length}/3 selected for compare
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-semibold text-emerald-800">
+              {filteredCrops.length} / {crops.length} dataset matches
             </span>
             {compareIds.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setCompareIds([])}
-                className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
-              >
-                Clear Selection
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    compareSectionRef.current?.scrollIntoView({ behavior: 'smooth' })
+                  }
+                  className="rounded-lg bg-emerald-700 text-white px-2.5 py-1 font-semibold hover:bg-emerald-800 transition cursor-pointer"
+                >
+                  Compare ({compareIds.length}/3) ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompareIds([])}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer"
+                >
+                  Clear Compare
+                </button>
+              </>
             )}
           </div>
         </div>
 
         <search>
-          <form onSubmit={(e) => e.preventDefault()} className="space-y-3">
-            <div className="relative">
+          <form onSubmit={(e) => void handleSearchSubmit(e)} className="space-y-3">
+            <div className="relative flex gap-2">
               <label htmlFor={searchId} className="visually-hidden">
-                Search crops by name, scientific designation, or characteristics
+                Search any crop by name, Hindi/common name, or scientific name
               </label>
-              <Search
-                className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                id={searchId}
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by crop name, scientific designation, or characteristics..."
-                className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white pl-10 pr-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 hover:border-emerald-400 focus:border-emerald-600"
-              />
+              <div className="relative flex-1">
+                <Search
+                  className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  id={searchId}
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search any crop (e.g. Rice, Mango, Wheat, Tomato, Chana, Kapas)..."
+                  className="w-full min-h-[46px] rounded-xl border border-slate-300 bg-white pl-10 pr-4 py-2 text-sm text-slate-900 placeholder:text-slate-400 hover:border-emerald-400 focus:border-emerald-600"
+                />
+              </div>
+              {(query || category !== 'All' || season !== 'All') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setCategory('All');
+                    setSeason('All');
+                    setExternalResult(null);
+                  }}
+                  className="min-h-[46px] rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition cursor-pointer shrink-0"
+                >
+                  Reset
+                </button>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -230,9 +354,161 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
         </search>
       </section>
 
-      {/* Side-by-Side Comparison Matrix */}
+      {/* Search Results Immediately Below Search Bar */}
+      <section aria-label="Crop search results" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {filteredCrops.map((crop) => {
+          const isCompared = compareIds.includes(crop.id);
+          return (
+            <article
+              key={crop.id}
+              className={`rounded-2xl bg-white border p-5 shadow-xs hover:shadow-md transition flex flex-col justify-between ${
+                isCompared ? 'border-emerald-500 ring-1 ring-emerald-500/20' : 'border-emerald-100'
+              }`}
+            >
+              <div>
+                <div className="flex items-start justify-between gap-3 mb-2">
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900">{crop.name}</h3>
+                    <p className="text-xs italic text-slate-500">{crop.scientificName}</p>
+                  </div>
+
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isCompared}
+                      onChange={() => toggleCompare(crop.id)}
+                      className="h-4 w-4 rounded accent-emerald-700 cursor-pointer"
+                    />
+                    Compare
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 mb-3">
+                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                    {crop.category}
+                  </span>
+                  <span className="rounded-md bg-emerald-700 px-2 py-0.5 text-[11px] font-semibold text-white">
+                    Season: {crop.season}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 ml-1">
+                    <Calendar className="h-3 w-3" aria-hidden="true" />
+                    {crop.duration}
+                  </span>
+                </div>
+
+                <p className="text-xs text-slate-600 leading-relaxed mb-4">
+                  {crop.description}
+                </p>
+
+                <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 border border-slate-100 p-3 text-xs mb-4">
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">N-P-K (Dataset Avg)</span>
+                    <span className="font-bold text-slate-900">{crop.optimalNpk}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 flex items-center gap-1 text-[11px]">
+                      <Thermometer className="h-3 w-3" aria-hidden="true" />
+                      Temp (Avg)
+                    </span>
+                    <span className="font-bold text-slate-900">{crop.optimalTemp}°C</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">pH Range</span>
+                    <span className="font-bold text-slate-900">{crop.phRange}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 flex items-center gap-1 text-[11px]">
+                      <Droplets className="h-3 w-3" aria-hidden="true" />
+                      Rain (Avg)
+                    </span>
+                    <span className="font-bold text-slate-900">{crop.optimalRainfall} mm</span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openGuidance(crop)}
+                className="w-full min-h-[42px] rounded-xl border border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100/70 text-emerald-900 text-xs font-bold px-4 py-2.5 flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Agronomic Guidance</span>
+              </button>
+            </article>
+          );
+        })}
+
+        {isLoading && (
+          <div className="col-span-full rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+            Loading 22-crop dataset catalog from backend...
+          </div>
+        )}
+
+        {!isLoading && filteredCrops.length === 0 && isSearchingExternal && (
+          <div className="col-span-full rounded-2xl border border-emerald-200 bg-white p-8 text-center text-sm text-emerald-800 font-medium">
+            Searching live botanical database for &ldquo;{query.trim()}&rdquo;...
+          </div>
+        )}
+
+        {!isLoading &&
+          filteredCrops.length === 0 &&
+          !isSearchingExternal &&
+          externalResult && (
+            <article className="col-span-full rounded-2xl border border-emerald-200 bg-white p-6 shadow-xs flex flex-col sm:flex-row gap-5 items-start">
+              {externalResult.thumbnailUrl && (
+                <img
+                  src={externalResult.thumbnailUrl}
+                  alt={externalResult.title}
+                  className="w-full sm:w-44 h-40 object-cover rounded-xl border border-slate-200 shrink-0"
+                />
+              )}
+              <div className="flex-1 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2.5 py-0.5 text-[11px] font-bold text-teal-900">
+                    <Globe className="h-3 w-3" aria-hidden="true" />
+                    Live Botanical Lookup (Outside 22-Crop ML Dataset)
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900">
+                    {externalResult.title}
+                  </h3>
+                  <p className="text-xs text-slate-500 font-medium">
+                    {externalResult.description}
+                  </p>
+                </div>
+                <p className="text-sm text-slate-700 leading-relaxed">
+                  {externalResult.extract}
+                </p>
+                <a
+                  href={externalResult.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 hover:text-emerald-900 underline"
+                >
+                  <span>Read full agricultural profile on Wikipedia</span>
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </article>
+          )}
+
+        {!isLoading &&
+          filteredCrops.length === 0 &&
+          !isSearchingExternal &&
+          !externalResult && (
+            <div className="col-span-full rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+              No matching crop found for &ldquo;{query.trim()}&rdquo;. Try another crop name or reset Category/Season filters.
+            </div>
+          )}
+      </section>
+
+      {/* Side-by-Side Comparison Matrix (only shown when user selects crops to compare) */}
       {comparedCrops.length > 0 && (
-        <section className="rounded-2xl bg-white border border-emerald-200 shadow-xs overflow-hidden">
+        <section
+          ref={compareSectionRef}
+          className="rounded-2xl bg-white border border-emerald-200 shadow-xs overflow-hidden"
+        >
           <div className="bg-emerald-800 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
             <h2
               id={compareCaptionId}
@@ -242,9 +518,13 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
               Side-by-Side Agronomic Comparison ({comparedCrops.length}{' '}
               {comparedCrops.length === 1 ? 'Crop' : 'Crops'})
             </h2>
-            <span className="text-xs text-emerald-100">
-              Select up to 3 crops below to contrast thresholds
-            </span>
+            <button
+              type="button"
+              onClick={() => setCompareIds([])}
+              className="text-xs font-semibold text-emerald-100 hover:text-white underline cursor-pointer"
+            >
+              Clear All
+            </button>
           </div>
 
           <div
@@ -309,7 +589,7 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
                 </tr>
                 <tr>
                   <th scope="row" className="px-5 py-3 font-medium text-slate-600">
-                    Ideal N : P : K (kg/ha)
+                    Dataset Avg N : P : K (kg/ha)
                   </th>
                   {comparedCrops.map((c) => (
                     <td key={c.id} className="px-5 py-3 font-bold text-slate-900">
@@ -325,7 +605,7 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
                     <td key={c.id} className="px-5 py-3">
                       <span className="font-semibold text-slate-900">{c.optimalTemp}°C</span>
                       <span className="block text-xs text-slate-500">
-                        Tolerance: {c.tempTolerance}
+                        Range: {c.tempTolerance}
                       </span>
                     </td>
                   ))}
@@ -345,7 +625,7 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
                 </tr>
                 <tr>
                   <th scope="row" className="px-5 py-3 font-medium text-slate-600">
-                    Soil pH Sweet Spot
+                    Soil pH Range
                   </th>
                   {comparedCrops.map((c) => (
                     <td key={c.id} className="px-5 py-3">
@@ -381,103 +661,6 @@ export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
           </div>
         </section>
       )}
-
-      {/* Crop Cards Grid */}
-      <section aria-label="Crop knowledge cards" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {filteredCrops.map((crop) => {
-          const isCompared = compareIds.includes(crop.id);
-          return (
-            <article
-              key={crop.id}
-              className={`rounded-2xl bg-white border p-5 shadow-xs hover:shadow-md transition flex flex-col justify-between ${
-                isCompared ? 'border-emerald-500 ring-1 ring-emerald-500/20' : 'border-emerald-100'
-              }`}
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3 mb-2">
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900">{crop.name}</h3>
-                    <p className="text-xs italic text-slate-500">{crop.scientificName}</p>
-                  </div>
-
-                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={isCompared}
-                      onChange={() => toggleCompare(crop.id)}
-                      className="h-4 w-4 rounded accent-emerald-700 cursor-pointer"
-                    />
-                    Compare
-                  </label>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 mb-3">
-                  <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                    {crop.category}
-                  </span>
-                  <span className="rounded-md bg-emerald-700 px-2 py-0.5 text-[11px] font-semibold text-white">
-                    Season: {crop.season}
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 ml-1">
-                    <Calendar className="h-3 w-3" aria-hidden="true" />
-                    {crop.duration}
-                  </span>
-                </div>
-
-                <p className="text-xs text-slate-600 leading-relaxed mb-4">
-                  {crop.description}
-                </p>
-
-                <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-slate-50 border border-slate-100 p-3 text-xs mb-4">
-                  <div>
-                    <span className="text-slate-500 block text-[11px]">N-P-K (opt)</span>
-                    <span className="font-bold text-slate-900">{crop.optimalNpk}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 flex items-center gap-1 text-[11px]">
-                      <Thermometer className="h-3 w-3" aria-hidden="true" />
-                      Temp (opt)
-                    </span>
-                    <span className="font-bold text-slate-900">{crop.optimalTemp}°C</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 block text-[11px]">pH Range</span>
-                    <span className="font-bold text-slate-900">{crop.phRange}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 flex items-center gap-1 text-[11px]">
-                      <Droplets className="h-3 w-3" aria-hidden="true" />
-                      Rain (opt)
-                    </span>
-                    <span className="font-bold text-slate-900">{crop.optimalRainfall} mm</span>
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => openGuidance(crop)}
-                className="w-full min-h-[42px] rounded-xl border border-emerald-200 bg-emerald-50/50 hover:bg-emerald-100/70 text-emerald-900 text-xs font-bold px-4 py-2.5 flex items-center justify-center gap-2 transition cursor-pointer"
-              >
-                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Agronomic Guidance</span>
-              </button>
-            </article>
-          );
-        })}
-
-        {isLoading ? (
-          <div className="col-span-full rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-            Loading 22-crop dataset catalog from backend...
-          </div>
-        ) : (
-          filteredCrops.length === 0 && (
-            <div className="col-span-full rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-              No crops match your current search or filter. Try clearing filters.
-            </div>
-          )
-        )}
-      </section>
 
       {/* Native <dialog> Modal for Agronomic Guidance */}
       <dialog

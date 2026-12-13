@@ -4,6 +4,7 @@ import type {
   CropCatalogItem,
   CropPreset,
   DashboardSummary,
+  ExternalCropLookupResult,
   LiveWeatherResponse,
   ModelMetricsSummary,
   RecommendationResult,
@@ -196,6 +197,27 @@ export async function fetchCropCatalog(session: AuthSession): Promise<{
     crops: CropCatalogItem[];
     presets: CropPreset[];
     metrics: ModelMetricsSummary | null;
+  };
+}
+
+export async function searchCropsOnline(
+  query: string,
+  session: AuthSession
+): Promise<{
+  query: string;
+  matches: CropCatalogItem[];
+  externalLookup: ExternalCropLookupResult | null;
+}> {
+  const res = await fetch(`/api/crops/search?q=${encodeURIComponent(query)}`, {
+    headers: { Authorization: `Bearer ${session.token}` },
+  });
+  if (!res.ok) {
+    throw new Error('Crop search failed.');
+  }
+  return (await res.json()) as {
+    query: string;
+    matches: CropCatalogItem[];
+    externalLookup: ExternalCropLookupResult | null;
   };
 }
 

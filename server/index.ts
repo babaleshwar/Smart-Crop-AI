@@ -12,7 +12,11 @@ import {
   getCropProfile,
   validateSoilInputNumbers,
 } from '../src/config/cropRules.ts';
-import { buildDatasetCatalogAndPresets } from './catalog.ts';
+import {
+  buildDatasetCatalogAndPresets,
+  filterDatasetCrops,
+  lookupExternalCrop,
+} from './catalog.ts';
 import type {
   ModelMetricsSummary,
   RecommendationResult,
@@ -516,6 +520,28 @@ app.get('/api/crops', requireAuth, (_req: Request, res: Response) => {
     crops: datasetCrops,
     presets: datasetPresets,
     metrics: modelMetrics,
+  });
+});
+
+// Live crop search across the 22-crop dataset + external Wikipedia botanical lookup
+app.get('/api/crops/search', requireAuth, async (req: Request, res: Response) => {
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const matches = filterDatasetCrops(datasetCrops, q);
+
+  if (!q || matches.length > 0) {
+    res.json({
+      query: q,
+      matches,
+      externalLookup: null,
+    });
+    return;
+  }
+
+  const externalLookup = await lookupExternalCrop(q);
+  res.json({
+    query: q,
+    matches: [],
+    externalLookup,
   });
 });
 

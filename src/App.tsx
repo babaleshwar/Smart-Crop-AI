@@ -208,7 +208,11 @@ export function App() {
           )}
 
           {activePage === 'catalog' && (
-            <CropCatalog crops={catalogCrops} isLoading={isLoadingCatalog} />
+            <CropCatalog
+              crops={catalogCrops}
+              session={session}
+              isLoading={isLoadingCatalog}
+            />
           )}
         </main>
 
