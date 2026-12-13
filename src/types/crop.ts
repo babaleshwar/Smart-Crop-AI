@@ -127,6 +127,7 @@ export interface CropCatalogItem {
   rainfallRange: string;
   soilTexture: string;
   expectedYield: string;
+  sampleCount?: number;
   guidance: FarmingGuidance;
 }
 

@@ -8,7 +8,7 @@ import {
   Thermometer,
   X,
 } from 'lucide-react';
-import { CROP_CATALOG, RECOMMENDATION_DISCLAIMER } from '../config/cropRules';
+import { RECOMMENDATION_DISCLAIMER } from '../config/cropRules';
 import type { CropCatalogItem, CropCategory, CropSeason } from '../types/crop';
 
 const CATEGORIES: Array<'All' | CropCategory> = [
@@ -29,11 +29,16 @@ const SEASONS: Array<'All' | CropSeason> = [
   'Year-round',
 ];
 
-export function CropCatalog() {
+interface CropCatalogProps {
+  crops: CropCatalogItem[];
+  isLoading?: boolean;
+}
+
+export function CropCatalog({ crops, isLoading = false }: CropCatalogProps) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'All' | CropCategory>('All');
   const [season, setSeason] = useState<'All' | CropSeason>('All');
-  const [compareIds, setCompareIds] = useState<string[]>(['rice', 'wheat']);
+  const [compareIds, setCompareIds] = useState<string[]>(['rice', 'cotton']);
   const [activeCrop, setActiveCrop] = useState<CropCatalogItem | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -43,7 +48,7 @@ export function CropCatalog() {
 
   const filteredCrops = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return CROP_CATALOG.filter((crop) => {
+    return crops.filter((crop) => {
       if (category !== 'All' && crop.category !== category) return false;
       if (season !== 'All' && crop.season !== season) return false;
       if (!q) return true;
@@ -53,14 +58,14 @@ export function CropCatalog() {
         crop.description.toLowerCase().includes(q)
       );
     });
-  }, [query, category, season]);
+  }, [crops, query, category, season]);
 
   const comparedCrops = useMemo(
     () =>
       compareIds
-        .map((id) => CROP_CATALOG.find((c) => c.id === id))
+        .map((id) => crops.find((c) => c.id === id))
         .filter((c): c is CropCatalogItem => Boolean(c)),
-    [compareIds]
+    [crops, compareIds]
   );
 
   const toggleCompare = (id: string) => {
@@ -130,7 +135,8 @@ export function CropCatalog() {
           Crop Knowledge Base &amp; Comparison
         </h1>
         <p className="text-sm text-slate-600 mt-1">
-          Browse agronomic benchmarks across {CROP_CATALOG.length} crops or compare up to 3 crops side-by-side.
+          Live dataset averages &amp; tolerance ranges computed across {crops.length} crops in{' '}
+          <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded">crop_recommendation.csv</code>, or compare up to 3 crops side-by-side.
         </p>
       </div>
 
@@ -460,10 +466,16 @@ export function CropCatalog() {
           );
         })}
 
-        {filteredCrops.length === 0 && (
+        {isLoading ? (
           <div className="col-span-full rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-            No crops match your current search or filter. Try clearing filters.
+            Loading 22-crop dataset catalog from backend...
           </div>
+        ) : (
+          filteredCrops.length === 0 && (
+            <div className="col-span-full rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+              No crops match your current search or filter. Try clearing filters.
+            </div>
+          )
         )}
       </section>
 

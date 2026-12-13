@@ -17,6 +17,7 @@ interface SidebarProps {
   onLogout: () => void;
   session: AuthSession;
   backendConnected: boolean;
+  cropCount: number;
 }
 
 interface NavItem {
@@ -53,8 +54,15 @@ export function Sidebar({
   onLogout,
   session,
   backendConnected,
+  cropCount,
 }: SidebarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const navItems = NAV_ITEMS.map((item) =>
+    item.id === 'catalog'
+      ? { ...item, description: `${cropCount} dataset crops & compare` }
+      : item
+  );
 
   const handleSelect = (page: ActivePage) => {
     onNavigate(page);
@@ -102,7 +110,7 @@ export function Sidebar({
             aria-label="Primary"
             className="border-t border-emerald-100 bg-white px-4 py-3 space-y-1.5 animate-fade-slide-up"
           >
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const isCurrent = activePage === item.id;
               return (
@@ -167,7 +175,7 @@ export function Sidebar({
             <p className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">
               Workspace
             </p>
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               const Icon = item.icon;
               const isCurrent = activePage === item.id;
               return (

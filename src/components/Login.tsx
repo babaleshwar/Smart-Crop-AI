@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  KeyRound,
   Mail,
   ShieldCheck,
   Sprout,
@@ -136,13 +135,6 @@ export function Login({ onLoginSuccess }: LoginProps) {
       if (timerId !== undefined) window.clearTimeout(timerId);
     };
   }, [authConfig.googleClientId, onLoginSuccess]);
-
-  const handleAutofill = () => {
-    setMode('login');
-    setUsername('admin');
-    setPassword('admin123');
-    setError('');
-  };
 
   const switchMode = (nextMode: 'login' | 'register') => {
     setMode(nextMode);
@@ -367,31 +359,6 @@ export function Login({ onLoginSuccess }: LoginProps) {
               </button>
             </div>
 
-            {mode === 'login' && (
-              <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs sm:text-sm">
-                  <KeyRound className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
-                  <span className="text-slate-700">
-                    Demo:{' '}
-                    <code className="rounded bg-white px-1.5 py-0.5 font-semibold text-emerald-800 border border-emerald-200">
-                      admin
-                    </code>{' '}
-                    /{' '}
-                    <code className="rounded bg-white px-1.5 py-0.5 font-semibold text-emerald-800 border border-emerald-200">
-                      admin123
-                    </code>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleAutofill}
-                  className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100/70 transition cursor-pointer"
-                >
-                  Autofill
-                </button>
-              </div>
-            )}
-
             {error && (
               <div
                 id={errorId}
@@ -448,7 +415,7 @@ export function Login({ onLoginSuccess }: LoginProps) {
                   autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="next"
-                  placeholder={mode === 'login' ? 'e.g. admin' : '3–24 letters or numbers'}
+                  placeholder={mode === 'login' ? 'Enter your username' : '3–24 letters or numbers'}
                   value={username}
                   onChange={(e) => {
                     setUsername(e.target.value);

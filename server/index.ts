@@ -8,13 +8,11 @@ import {
   type SerializedRandomForest,
 } from '../ml/random-forest.ts';
 import {
-  CROP_CATALOG,
-  CROP_PRESETS,
   RECOMMENDATION_DISCLAIMER,
   getCropProfile,
-  recommendCrop,
   validateSoilInputNumbers,
 } from '../src/config/cropRules.ts';
+import { buildDatasetCatalogAndPresets } from './catalog.ts';
 import type {
   ModelMetricsSummary,
   RecommendationResult,
@@ -55,6 +53,7 @@ const METRICS_PATH = resolve(process.cwd(), 'server', 'data', 'model-metrics.jso
 
 let rfModel: SerializedRandomForest | null = null;
 let modelMetrics: ModelMetricsSummary | null = null;
+const { crops: datasetCrops, presets: datasetPresets } = buildDatasetCatalogAndPresets();
 
 try {
   if (existsSync(MODEL_PATH)) {
@@ -100,7 +99,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     database: 'SQLite (node:sqlite)',
     mlModel: rfModel
       ? `RandomForest (${rfModel.nTrees} trees, ${rfModel.classes.length} crops)`
-      : 'Rule-Based Fallback',
+      : 'Model Not Loaded',
     accuracy: modelMetrics?.models.primaryRandomForest.accuracy ?? null,
     timestamp: new Date().toISOString(),
   });
@@ -417,8 +416,25 @@ app.post('/api/recommend', requireAuth, (req: AuthedRequest, res: Response) => {
 
   // Safeguard extreme pH before ML classification
   if (cleanInput.ph < 4.5 || cleanInput.ph > 8.5) {
-    recommendation = recommendCrop(cleanInput, 'ml-backend');
-    recommendation.modelUsed = 'pH Safety Guardrail + RandomForestClassifier';
+    const profile = getCropProfile('Review Soil pH');
+    const dir =
+      cleanInput.ph < 4.5
+        ? `strongly acidic (pH ${cleanInput.ph} < 4.5)`
+        : `strongly alkaline (pH ${cleanInput.ph} > 8.5)`;
+    recommendation = {
+      crop: profile.displayName,
+      scientificName: profile.scientificName,
+      confidence: 100,
+      status: 'Soil Warning',
+      matchedRule: 'Agronomic Soil pH Guardrail (4.5–8.5)',
+      reason: `Soil pH (${cleanInput.ph}) is ${dir}, which restricts root nutrient absorption. Remediate pH into the 5.5–7.5 window before sowing.`,
+      guidance: profile.guidance,
+      disclaimer: RECOMMENDATION_DISCLAIMER,
+      input: cleanInput,
+      modelUsed: 'pH Safety Guardrail + RandomForestClassifier',
+      createdAt: new Date().toISOString(),
+      source: 'ml-backend',
+    };
   } else if (rfModel) {
     const mlPrediction = predictRandomForest(rfModel, [
       cleanInput.nitrogen,
@@ -431,10 +447,12 @@ app.post('/api/recommend', requireAuth, (req: AuthedRequest, res: Response) => {
     ]);
 
     const profile = getCropProfile(mlPrediction.label);
-    const topMatches = mlPrediction.topMatches.map((m) => ({
-      crop: getCropProfile(m.label).displayName,
-      probability: m.probability,
-    }));
+    const topMatches = mlPrediction.topMatches
+      .filter((m) => m.probability > 0)
+      .map((m) => ({
+        crop: getCropProfile(m.label).displayName,
+        probability: m.probability,
+      }));
 
     const accuracyNote = modelMetrics
       ? ` (${modelMetrics.models.primaryRandomForest.accuracy}% test accuracy across ${modelMetrics.cropClasses} crops)`
@@ -443,7 +461,7 @@ app.post('/api/recommend', requireAuth, (req: AuthedRequest, res: Response) => {
     recommendation = {
       crop: profile.displayName,
       scientificName: profile.scientificName,
-      confidence: Math.max(mlPrediction.confidence, 55),
+      confidence: mlPrediction.confidence,
       status: mlPrediction.confidence >= 60 ? 'Optimal Match' : 'Moderate Match',
       matchedRule: `Random Forest Ensemble (${rfModel.nTrees} Decision Trees)${accuracyNote}`,
       reason: `Random Forest analyzed your soil NPK (${cleanInput.nitrogen}-${cleanInput.phosphorus}-${cleanInput.potassium}), pH (${cleanInput.ph}), ${cleanInput.temperature}°C temp, ${cleanInput.humidity}% humidity, and ${cleanInput.rainfall} mm rainfall, predicting ${profile.displayName} with ${mlPrediction.confidence}% tree consensus.`,
@@ -451,12 +469,15 @@ app.post('/api/recommend', requireAuth, (req: AuthedRequest, res: Response) => {
       disclaimer: RECOMMENDATION_DISCLAIMER,
       input: cleanInput,
       topMatches,
-      modelUsed: `RandomForestClassifier (${rfModel.nTrees} trees, 22 crops)`,
+      modelUsed: `RandomForestClassifier (${rfModel.nTrees} trees, ${rfModel.classes.length} crops)`,
       createdAt: new Date().toISOString(),
       source: 'ml-backend',
     };
   } else {
-    recommendation = recommendCrop(cleanInput, 'ml-backend');
+    res.status(503).json({
+      error: 'Trained Random Forest model artifact is missing. Run `npm run train:ml` first.',
+    });
+    return;
   }
 
   const savedRecord = insertSoilTest(
@@ -492,8 +513,8 @@ app.delete('/api/analyses/:id', requireAuth, (req: AuthedRequest, res: Response)
 
 app.get('/api/crops', requireAuth, (_req: Request, res: Response) => {
   res.json({
-    crops: CROP_CATALOG,
-    presets: CROP_PRESETS,
+    crops: datasetCrops,
+    presets: datasetPresets,
     metrics: modelMetrics,
   });
 });

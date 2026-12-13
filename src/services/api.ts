@@ -1,21 +1,17 @@
-import { recommendCrop } from '../config/cropRules';
 import type {
   AuthConfigResponse,
   AuthSession,
+  CropCatalogItem,
+  CropPreset,
   DashboardSummary,
   LiveWeatherResponse,
+  ModelMetricsSummary,
   RecommendationResult,
   SoilInput,
   SoilTestRecord,
 } from '../types/crop';
 
 const SESSION_KEY = 'smart_crop_ai_session';
-const LOCAL_TESTS_KEY = 'smart_crop_ai_local_tests';
-
-const DEMO_CREDENTIALS = {
-  username: 'admin',
-  password: 'admin123',
-};
 
 export function getSavedSession(): AuthSession | null {
   try {
@@ -31,101 +27,6 @@ export function clearSession(): void {
   sessionStorage.removeItem(SESSION_KEY);
 }
 
-function getLocalTests(): SoilTestRecord[] {
-  try {
-    const raw = sessionStorage.getItem(LOCAL_TESTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as SoilTestRecord[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveLocalTests(tests: SoilTestRecord[]): void {
-  sessionStorage.setItem(LOCAL_TESTS_KEY, JSON.stringify(tests));
-}
-
-function computeLocalSummary(): DashboardSummary {
-  const tests = getLocalTests();
-  const avgPh =
-    tests.length > 0
-      ? Number((tests.reduce((acc, r) => acc + r.ph, 0) / tests.length).toFixed(1))
-      : null;
-
-  const counts = new Map<string, number>();
-  for (const row of tests) {
-    if (row.recommendedCrop === 'Review Soil pH') continue;
-    counts.set(row.recommendedCrop, (counts.get(row.recommendedCrop) ?? 0) + 1);
-  }
-  let topCrop: string | null = null;
-  let topFreq = 0;
-  for (const [crop, freq] of counts.entries()) {
-    if (freq > topFreq) {
-      topFreq = freq;
-      topCrop = crop;
-    }
-  }
-
-  return {
-    totalAnalyses: tests.length,
-    averagePh: avgPh,
-    topCrop,
-    status: 'Online',
-    backendConnected: false,
-    recentTests: tests,
-  };
-}
-
-export async function loginUser(
-  username: string,
-  password: string
-): Promise<{ ok: true; session: AuthSession } | { ok: false; error: string }> {
-  const cleanUser = username.trim();
-
-  try {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: cleanUser, password }),
-    });
-
-    if (res.ok) {
-      const session = (await res.json()) as AuthSession;
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-      return { ok: true, session };
-    }
-
-    if (res.status === 401 || res.status === 400) {
-      const errData = (await res.json().catch(() => ({}))) as { error?: string };
-      return {
-        ok: false,
-        error: errData.error ?? 'Invalid username or password.',
-      };
-    }
-  } catch {
-    // Backend unreachable — fall back cleanly to local demo auth
-  }
-
-  if (cleanUser === DEMO_CREDENTIALS.username && password === DEMO_CREDENTIALS.password) {
-    const session: AuthSession = {
-      username: DEMO_CREDENTIALS.username,
-      fullName: 'Admin Specialist',
-      role: 'Agronomy Specialist',
-      token: 'local-demo-token',
-      mode: 'offline',
-      loggedInAt: new Date().toISOString(),
-    };
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    return { ok: true, session };
-  }
-
-  return {
-    ok: false,
-    error: 'Backend server unavailable. Demo login: admin / admin123.',
-  };
-}
-
 export async function fetchAuthConfig(): Promise<AuthConfigResponse> {
   try {
     const res = await fetch('/api/auth/config');
@@ -133,7 +34,7 @@ export async function fetchAuthConfig(): Promise<AuthConfigResponse> {
       return (await res.json()) as AuthConfigResponse;
     }
   } catch {
-    // Ignore when backend is offline
+    // Ignore when backend is unreachable
   }
   return { googleClientId: null, googleEnabled: false, emailEnabled: false };
 }
@@ -184,6 +85,36 @@ export async function emailCropReport(
   }
 }
 
+export async function loginUser(
+  username: string,
+  password: string
+): Promise<{ ok: true; session: AuthSession } | { ok: false; error: string }> {
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: username.trim(), password }),
+    });
+
+    if (res.ok) {
+      const session = (await res.json()) as AuthSession;
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      return { ok: true, session };
+    }
+
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    return {
+      ok: false,
+      error: errData.error ?? 'Invalid username or password.',
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Cannot reach backend API server. Make sure the server is running.',
+    };
+  }
+}
+
 export async function registerUser(
   username: string,
   fullName: string,
@@ -193,7 +124,11 @@ export async function registerUser(
     const res = await fetch('/api/auth/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: username.trim(), fullName: fullName.trim(), password }),
+      body: JSON.stringify({
+        username: username.trim(),
+        fullName: fullName.trim(),
+        password,
+      }),
     });
 
     if (res.ok) {
@@ -207,13 +142,13 @@ export async function registerUser(
   } catch {
     return {
       ok: false,
-      error: 'Start the backend server (`npm run dev` or `npm start`) to register new accounts.',
+      error: 'Cannot reach backend API server to create account.',
     };
   }
 }
 
 export async function logoutUser(session: AuthSession | null): Promise<void> {
-  if (session?.mode === 'backend') {
+  if (session?.token) {
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -226,20 +161,42 @@ export async function logoutUser(session: AuthSession | null): Promise<void> {
   clearSession();
 }
 
-export async function fetchDashboardSummary(session: AuthSession): Promise<DashboardSummary> {
-  if (session.mode === 'backend') {
-    try {
-      const res = await fetch('/api/dashboard', {
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (res.ok) {
-        return (await res.json()) as DashboardSummary;
-      }
-    } catch {
-      // Fall back to local summary
+export async function fetchDashboardSummary(
+  session: AuthSession
+): Promise<{ summary?: DashboardSummary; unauthorized?: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/dashboard', {
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    if (res.status === 401) {
+      clearSession();
+      return { unauthorized: true };
     }
+    if (res.ok) {
+      return { summary: (await res.json()) as DashboardSummary };
+    }
+    return { error: 'Failed to load dashboard data.' };
+  } catch {
+    return { error: 'Backend server unavailable.' };
   }
-  return computeLocalSummary();
+}
+
+export async function fetchCropCatalog(session: AuthSession): Promise<{
+  crops: CropCatalogItem[];
+  presets: CropPreset[];
+  metrics: ModelMetricsSummary | null;
+}> {
+  const res = await fetch('/api/crops', {
+    headers: { Authorization: `Bearer ${session.token}` },
+  });
+  if (!res.ok) {
+    throw new Error('Failed to load crop dataset catalog from backend.');
+  }
+  return (await res.json()) as {
+    crops: CropCatalogItem[];
+    presets: CropPreset[];
+    metrics: ModelMetricsSummary | null;
+  };
 }
 
 export async function fetchLiveWeather(
@@ -270,60 +227,33 @@ export async function submitSoilAnalysis(
   input: SoilInput,
   session: AuthSession
 ): Promise<{ recommendation: RecommendationResult; record: SoilTestRecord }> {
-  if (session.mode === 'backend') {
-    try {
-      const res = await fetch('/api/recommend', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.token}`,
-        },
-        body: JSON.stringify(input),
-      });
-      if (res.ok) {
-        return (await res.json()) as {
-          recommendation: RecommendationResult;
-          record: SoilTestRecord;
-        };
-      }
-    } catch {
-      // Fallback to client-side recommendation engine
-    }
+  const res = await fetch('/api/recommend', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.token}`,
+    },
+    body: JSON.stringify(input),
+  });
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error ?? 'ML crop recommendation request failed.');
   }
 
-  const recommendation = recommendCrop(input, 'local');
-  const existing = getLocalTests();
-  const nextId = existing.reduce((max, r) => Math.max(max, r.id), 0) + 1;
-  const record: SoilTestRecord = {
-    id: nextId,
-    date: new Date().toISOString().slice(0, 10),
-    ...input,
-    recommendedCrop: recommendation.crop,
-    reason: recommendation.matchedRule,
-    confidence: recommendation.confidence,
+  return (await res.json()) as {
+    recommendation: RecommendationResult;
+    record: SoilTestRecord;
   };
-  saveLocalTests([record, ...existing]);
-
-  return { recommendation, record };
 }
 
 export async function deleteAnalysisRecord(
   id: number,
   session: AuthSession
 ): Promise<boolean> {
-  if (session.mode === 'backend') {
-    try {
-      const res = await fetch(`/api/analyses/${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      if (res.ok) return true;
-    } catch {
-      // Fallback below
-    }
-  }
-
-  const next = getLocalTests().filter((row) => row.id !== id);
-  saveLocalTests(next);
-  return true;
+  const res = await fetch(`/api/analyses/${id}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${session.token}` },
+  });
+  return res.ok;
 }

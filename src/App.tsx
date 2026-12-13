@@ -7,6 +7,7 @@ import { Sidebar } from './components/Sidebar';
 import { SoilForm } from './components/SoilForm';
 import {
   deleteAnalysisRecord,
+  fetchCropCatalog,
   fetchDashboardSummary,
   getSavedSession,
   logoutUser,
@@ -15,6 +16,8 @@ import {
 import type {
   ActivePage,
   AuthSession,
+  CropCatalogItem,
+  CropPreset,
   DashboardSummary,
   RecommendationResult,
   SoilInput,
@@ -33,29 +36,52 @@ export function App() {
   const [session, setSession] = useState<AuthSession | null>(() => getSavedSession());
   const [activePage, setActivePage] = useState<ActivePage>('dashboard');
   const [summary, setSummary] = useState<DashboardSummary>(INITIAL_SUMMARY);
+  const [catalogCrops, setCatalogCrops] = useState<CropCatalogItem[]>([]);
+  const [datasetPresets, setDatasetPresets] = useState<CropPreset[]>([]);
   const [isLoadingDashboard, setIsLoadingDashboard] = useState(false);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
   const [isSubmittingSoil, setIsSubmittingSoil] = useState(false);
+  const [apiError, setApiError] = useState('');
   const [latestResult, setLatestResult] = useState<RecommendationResult | null>(null);
 
   const resultSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const loadDashboard = useCallback(async (activeSession: AuthSession) => {
+  const loadWorkspaceData = useCallback(async (activeSession: AuthSession) => {
     setIsLoadingDashboard(true);
+    setIsLoadingCatalog(true);
+    setApiError('');
+
     try {
-      const data = await fetchDashboardSummary(activeSession);
-      setSummary(data);
+      const dashRes = await fetchDashboardSummary(activeSession);
+      if (dashRes.unauthorized) {
+        setSession(null);
+        return;
+      }
+      if (dashRes.summary) {
+        setSummary(dashRes.summary);
+      } else if (dashRes.error) {
+        setApiError(dashRes.error);
+      }
+
+      const catalog = await fetchCropCatalog(activeSession);
+      setCatalogCrops(catalog.crops);
+      setDatasetPresets(catalog.presets);
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Unable to load dataset catalog from backend.'
+      );
     } finally {
       setIsLoadingDashboard(false);
+      setIsLoadingCatalog(false);
     }
   }, []);
 
   useEffect(() => {
     if (session) {
-      void loadDashboard(session);
+      void loadWorkspaceData(session);
     }
-  }, [session, loadDashboard]);
+  }, [session, loadWorkspaceData]);
 
-  // Update document title on SPA page transitions for accessibility
   useEffect(() => {
     if (!session) {
       document.title = 'Sign In | Smart Crop AI';
@@ -78,19 +104,28 @@ export function App() {
     await logoutUser(session);
     setSession(null);
     setLatestResult(null);
+    setCatalogCrops([]);
+    setDatasetPresets([]);
+    setSummary(INITIAL_SUMMARY);
     setActivePage('dashboard');
   };
 
   const handleAnalyzeSoil = async (input: SoilInput) => {
     if (!session) return;
     setIsSubmittingSoil(true);
+    setApiError('');
     try {
       const { recommendation } = await submitSoilAnalysis(input, session);
       setLatestResult(recommendation);
-      await loadDashboard(session);
+      const dashRes = await fetchDashboardSummary(session);
+      if (dashRes.summary) {
+        setSummary(dashRes.summary);
+      }
       requestAnimationFrame(() => {
         resultSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to analyze soil.');
     } finally {
       setIsSubmittingSoil(false);
     }
@@ -100,11 +135,13 @@ export function App() {
     if (!session) return;
     const deleted = await deleteAnalysisRecord(id, session);
     if (deleted) {
-      await loadDashboard(session);
+      const dashRes = await fetchDashboardSummary(session);
+      if (dashRes.summary) {
+        setSummary(dashRes.summary);
+      }
     }
   };
 
-  // Logged-out users cannot open other pages
   if (!session) {
     return <Login onLoginSuccess={handleLoginSuccess} />;
   }
@@ -121,10 +158,20 @@ export function App() {
         onLogout={() => void handleLogout()}
         session={session}
         backendConnected={summary.backendConnected}
+        cropCount={catalogCrops.length || 22}
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
         <main id="main-content" className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {apiError && (
+            <div
+              role="alert"
+              className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+            >
+              {apiError}
+            </div>
+          )}
+
           {activePage === 'dashboard' && (
             <Dashboard
               summary={summary}
@@ -142,12 +189,13 @@ export function App() {
                 </h1>
                 <p className="text-sm text-slate-600 mt-1">
                   Enter your field&apos;s soil nutrient concentrations (N, P, K), ambient weather
-                  data, and soil pH to discover the best-suited crop with agronomic guidance.
+                  data, and soil pH to run Random Forest ML prediction across 22 crops.
                 </p>
               </div>
 
               <SoilForm
                 session={session}
+                presets={datasetPresets}
                 onAnalyze={handleAnalyzeSoil}
                 onResetResult={() => setLatestResult(null)}
                 isSubmitting={isSubmittingSoil}
@@ -159,7 +207,9 @@ export function App() {
             </div>
           )}
 
-          {activePage === 'catalog' && <CropCatalog />}
+          {activePage === 'catalog' && (
+            <CropCatalog crops={catalogCrops} isLoading={isLoadingCatalog} />
+          )}
         </main>
 
         <footer className="border-t border-emerald-100 bg-white/80 px-6 py-3.5 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
@@ -167,7 +217,7 @@ export function App() {
             <strong className="text-slate-700">Smart Crop AI</strong> • AI-Based Smart Crop Recommendation System
           </span>
           <span>
-            Academic Mini-Project • Rule-Based Engine &amp; SQLite Backend
+            Random Forest ML (22 Crops) • SQLite &amp; Open-Meteo Live API
           </span>
         </footer>
       </div>

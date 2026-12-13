@@ -10,7 +10,6 @@ import {
   Sprout,
 } from 'lucide-react';
 import {
-  CROP_PRESETS,
   EMPTY_SOIL_FORM,
   SOIL_FIELD_CONFIGS,
   validateSoilForm,
@@ -27,6 +26,7 @@ import type {
 
 interface SoilFormProps {
   session: AuthSession;
+  presets: CropPreset[];
   onAnalyze: (input: SoilInput) => Promise<void>;
   onResetResult: () => void;
   isSubmitting: boolean;
@@ -34,12 +34,14 @@ interface SoilFormProps {
 
 export function SoilForm({
   session,
+  presets,
   onAnalyze,
   onResetResult,
   isSubmitting,
 }: SoilFormProps) {
   const formHeadingId = useId();
   const cityInputId = useId();
+  const [showAllPresets, setShowAllPresets] = useState(false);
   const [values, setValues] = useState<SoilFormValues>(EMPTY_SOIL_FORM);
   const [errors, setErrors] = useState<SoilFormErrors>({});
   const [touched, setTouched] = useState<Partial<Record<SoilFieldKey, boolean>>>({});
@@ -342,67 +344,75 @@ export function SoilForm({
         )}
       </section>
 
-      {/* Quick Environmental Presets */}
-      <section
-        aria-label="Quick test presets"
-        className="rounded-2xl bg-white border border-emerald-100 p-5 shadow-xs"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-              Quick Test Presets
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Click any benchmark profile to auto-fill calibrated soil and weather values.
-            </p>
+      {/* Dataset-Derived Crop Profiles */}
+      {presets.length > 0 && (
+        <section
+          aria-label="Dataset crop profiles"
+          className="rounded-2xl bg-white border border-emerald-100 p-5 shadow-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                Dataset Crop Profiles ({presets.length} Crops)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Mean soil &amp; weather values computed directly from <code className="text-[11px]">crop_recommendation.csv</code>.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {presetBanner && (
+                <span
+                  role="status"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-800"
+                >
+                  <Sprout className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  {presetBanner}
+                </span>
+              )}
+              {presets.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllPresets((prev) => !prev)}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition cursor-pointer"
+                >
+                  {showAllPresets ? 'Show Top 5' : `Show All ${presets.length}`}
+                </button>
+              )}
+            </div>
           </div>
-          {presetBanner && (
-            <span
-              role="status"
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-xs font-semibold text-emerald-800"
-            >
-              <Sprout className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              {presetBanner}
-            </span>
-          )}
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {CROP_PRESETS.map((preset) => {
-            const isSelected = activePresetId === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => applyPreset(preset)}
-                className={`text-left rounded-xl border p-3 transition cursor-pointer ${
-                  isSelected
-                    ? 'border-emerald-600 bg-emerald-50/80 ring-2 ring-emerald-500/20'
-                    : 'border-slate-200 bg-slate-50/60 hover:border-emerald-300 hover:bg-emerald-50/40'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1 mb-1">
-                  <span className="text-sm font-bold text-slate-900">
-                    {preset.name}
-                  </span>
-                  {preset.isPrimary && (
-                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
-                      Core
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {(showAllPresets ? presets : presets.slice(0, 5)).map((preset) => {
+              const isSelected = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={`text-left rounded-xl border p-3 transition cursor-pointer ${
+                    isSelected
+                      ? 'border-emerald-600 bg-emerald-50/80 ring-2 ring-emerald-500/20'
+                      : 'border-slate-200 bg-slate-50/60 hover:border-emerald-300 hover:bg-emerald-50/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="text-sm font-bold text-slate-900">
+                      {preset.name}
                     </span>
-                  )}
-                </div>
-                <p className="text-[11px] font-medium text-emerald-700 mb-1">
-                  {preset.badge}
-                </p>
-                <p className="text-[11px] text-slate-500 leading-snug line-clamp-2">
-                  {preset.subtitle}
-                </p>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                  </div>
+                  <p className="text-[11px] font-medium text-emerald-700 mb-1">
+                    {preset.badge}
+                  </p>
+                  <p className="text-[11px] text-slate-500 leading-snug line-clamp-2">
+                    {preset.subtitle}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Main 7-Input Soil & Weather Form */}
       <form

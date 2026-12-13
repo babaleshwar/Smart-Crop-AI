@@ -88,18 +88,7 @@ export function verifyPassword(password: string, salt: string, expectedHash: str
   return crypto.timingSafeEqual(derived, expected);
 }
 
-// Seed default demo user with salted scrypt hash if users table is empty
-function ensureDefaultDemoUser(): void {
-  const row = db.prepare('SELECT COUNT(*) as cnt FROM users').get() as { cnt: number };
-  if (row.cnt > 0) return;
-  const { salt, hash } = hashPassword('admin123');
-  db.prepare(
-    `INSERT INTO users (username, full_name, role, salt, password_hash)
-     VALUES (?, ?, ?, ?, ?)`
-  ).run('admin', 'Demo Agronomist', 'Agronomy Specialist', salt, hash);
-}
-
-ensureDefaultDemoUser();
+// Real user accounts are created via Google Sign-In or /api/auth/register (no hardcoded demo users).
 
 export interface DbUser {
   id: number;
